@@ -1,0 +1,119 @@
+# @yerminal/usage-mcp
+
+An [MCP](https://modelcontextprotocol.io) server (name `yerminal-usage`) that lets an AI assistant
+read how much rate limit is left in the local AI command line tools on the same machine. Call it
+before opening sub-agents or starting long work, so the next task can go to a tool that still has
+limit left instead of hitting a limit midway.
+
+It is read-only and local. It never reads credential, token, cookie or keyring files, never starts a
+model turn, and never makes a network call of its own.
+
+## Requirements
+
+- Node.js 20 or newer (`npx` is used to run the server).
+- Optional, one or more of the tools it reads:
+  - Antigravity CLI (`agy`) for `agy usage --json`, or Yerminal's `agy-limits.json`.
+  - Claude Code with Yerminal's agent-usage status line switched on, which writes
+    `claude-limits.json`.
+  - Codex CLI (`codex`) for `codex app-server`, or recent Codex rollout logs.
+  - OpenCode is reported as unavailable because it exposes no limit reading.
+
+## Where each number comes from
+
+| Tool | Source | Notes |
+| --- | --- | --- |
+| Antigravity | `agy usage --json` run with closed stdin | If the command is missing, fails or returns no limits, the server falls back to Yerminal's `agy-limits.json`. |
+| Claude Code | Yerminal's `claude-limits.json` | Claude Code has no limit command. Yerminal writes this file while its Agent usage status line is switched on. |
+| Codex | `codex app-server` over stdio JSON-RPC (`initialize`, `initialized`, `account/rateLimits/read`) | If that is missing, fails or returns no limits, the server reads the newest `rollout-*.jsonl` under the Codex home's `sessions` and `archived_sessions` folders. |
+| OpenCode | None | Always `unavailable` with the reason that OpenCode does not expose rate limits. |
+
+Yerminal's folder is `<data dir>/dev.yerminal.workspace/agent-usage`, where the data dir is:
+
+- Linux: `$XDG_DATA_HOME` or `~/.local/share`
+- macOS: `~/Library/Application Support`
+- Windows: `%APPDATA%`
+
+Set `YERMINAL_USAGE_DIR` to override the whole folder.
+
+## Install
+
+Claude Code (user scope, so the tool is available in every folder):
+
+```sh
+claude mcp add -s user yerminal-usage -- npx -y @yerminal/usage-mcp
+```
+
+Codex:
+
+```sh
+codex mcp add yerminal-usage -- npx -y @yerminal/usage-mcp
+```
+
+Any other MCP client: run `npx -y @yerminal/usage-mcp` as a stdio server.
+
+## Tool
+
+### `get_usage`
+
+Reads the remaining rate limits for the requested tools. The tool is marked read-only.
+
+| Argument | Type | Meaning |
+| --- | --- | --- |
+| `tools` | array of `"claude"`, `"codex"`, `"antigravity"`, `"opencode"`, optional | Tools to read. Omit to read all four at the same time. |
+| `max_age_seconds` | number, optional | Maximum age of a cached reading in seconds. Default 60; `0` reads now. |
+
+All requested tools are read at the same time, so one slow or failing tool never hides the others.
+Results are kept in memory for 60 seconds; parallel calls share one read.
+
+Each tool in the structured result has:
+
+- `status`: `"ok"`, `"stale"` or `"unavailable"`
+- `reason`: why it is not `ok`
+- `source`: which local source produced the reading
+- `measured_at`: ISO time of the reading, or `null`
+- `groups[]`: `name`, `models` when known, and `limits[]` with `window` (`"5h"` or `"weekly"`),
+  `remaining_percent` (one decimal), `resets_at` (ISO) and `resets_in_seconds`
+
+A window whose reset time has passed is not shown with its old percentage. If no live window
+remains, the tool is `stale` with the reason `reset since the last measurement`.
+
+The text result has one line per limit, lowest remaining first:
+
+```text
+Antigravity / Gemini Models: 5h 4.2% left, resets in 2h 33m
+```
+
+Unavailable and stale tools get one short status line each. A missing reset time is shown as
+`reset time unknown`.
+
+## Security
+
+- Local only: no network port or request is opened. The installed CLIs are run in their read-only
+  quota mode (never a prompt or model turn), and the status log files are only read.
+- No files, settings or MCP client configuration are written or changed.
+- Account ids, e-mail addresses, conversation ids, user paths and raw command output are never
+  returned or logged. Only group names, model names when reported, windows, percentages and reset
+  times leave the server.
+- Every child command has a 15 second limit, its whole process tree is killed, and its output is
+  capped at 1 MiB.
+
+## Limits
+
+- Claude Code needs Yerminal's Agent usage status line setting switched on so Yerminal writes
+  `claude-limits.json`. Without it Claude Code is reported as unavailable.
+- The Antigravity file fallback and the Codex rollout-log fallback depend on Yerminal or Codex having
+  recorded a recent reading; they are not live reads.
+- OpenCode exposes no limits, so it is always unavailable.
+- A source that reports no reset time shows `reset time unknown`; readings with no reset time expire
+  after their window length (5 hours or 7 days).
+
+## Development
+
+```sh
+npm install
+npm test      # builds with tsc, then runs node:test against fake executables in a temporary PATH
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
