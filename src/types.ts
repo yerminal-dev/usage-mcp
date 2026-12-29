@@ -80,7 +80,32 @@ export function unavailable(reason: string, source = "none"): Reading {
   return { status: "unavailable", reason, source, measuredAt: null, groups: [] };
 }
 
-/** Applies reset-time expiry and rounds the numbers for the public report. */
+const NAME_CHARS = /^[A-Za-z0-9 .\-_()+&]+$/;
+
+/** Strict external display-name form: short words, no addresses, paths or token-like ids. */
+export function sanitizeName(name: string): string | null {
+  if (name.length < 1 || name.length > 60) return null;
+  if (name.trim() !== name) return null;
+  if (!NAME_CHARS.test(name)) return null;
+  for (const word of name.split(" ")) {
+    if (word === "") continue;
+    if (word.length > 24) return null;
+    if (word.length >= 20 && /[A-Za-z]/.test(word) && /[0-9]/.test(word)) return null;
+  }
+  return name;
+}
+
+function sanitizeModelNames(models: string[] | undefined): string[] | undefined {
+  if (!models) return undefined;
+  const out: string[] = [];
+  for (const model of models) {
+    const safe = sanitizeName(model);
+    if (safe && !out.includes(safe)) out.push(safe);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/** Applies reset-time expiry, name validation and rounding for the public report. */
 export function materialize(reading: Reading, nowMs: number): ToolOutput {
   const measuredAt = reading.measuredAt === null ? null : new Date(reading.measuredAt).toISOString();
   const ageSeconds =
@@ -98,7 +123,8 @@ export function materialize(reading: Reading, nowMs: number): ToolOutput {
 
   let hadLimits = false;
   const groups: GroupOutput[] = [];
-  for (const group of reading.groups) {
+  for (let groupIndex = 0; groupIndex < reading.groups.length; groupIndex++) {
+    const group = reading.groups[groupIndex];
     const limits: LimitOutput[] = [];
     const expired: WindowKind[] = [];
     for (const limit of group.limits) {
@@ -123,15 +149,20 @@ export function materialize(reading: Reading, nowMs: number): ToolOutput {
       }
       limits.push(out);
     }
-    if (limits.length > 0) {
-      const out: GroupOutput = { name: group.name, limits };
-      if (group.models && group.models.length > 0) out.models = [...group.models];
+    if (limits.length > 0 || expired.length > 0) {
+      const out: GroupOutput = {
+        name: sanitizeName(group.name) ?? `Group ${groupIndex + 1}`,
+        limits,
+      };
+      const models = sanitizeModelNames(group.models);
+      if (models) out.models = models;
       if (expired.length > 0) out.expired_windows = expired;
       groups.push(out);
     }
   }
 
-  if (groups.length === 0) {
+  const hasLive = groups.some((group) => group.limits.length > 0);
+  if (!hasLive) {
     if (hadLimits) {
       return {
         status: "stale",
