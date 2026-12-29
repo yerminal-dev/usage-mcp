@@ -54,8 +54,7 @@ function parseWindowKind(raw: unknown): "5h" | "weekly" | null {
   return null;
 }
 
-function extractModels(group: Record<string, unknown>): string[] | undefined {
-  const raw = group.models;
+function extractModelArray(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const models: string[] = [];
   for (const item of raw) {
@@ -78,6 +77,28 @@ function extractModels(group: Record<string, unknown>): string[] | undefined {
     }
   }
   return models.length > 0 ? models : undefined;
+}
+
+const MODELS_PREFIX = "Models within this group:";
+
+function extractModelsFromDescription(description: string): string[] | undefined {
+  if (!description.startsWith(MODELS_PREFIX)) return undefined;
+  const rest = description.slice(MODELS_PREFIX.length).trim();
+  if (rest === "") return undefined;
+  const models: string[] = [];
+  for (const part of rest.split(",")) {
+    const name = part.trim();
+    if (name === "") continue;
+    if (!models.includes(name)) models.push(name);
+  }
+  return models.length > 0 ? models : undefined;
+}
+
+function extractModels(group: Record<string, unknown>): string[] | undefined {
+  const fromArray = extractModelArray(group.models);
+  if (fromArray) return fromArray;
+  if (typeof group.description === "string") return extractModelsFromDescription(group.description);
+  return undefined;
 }
 
 function parseCommandLeaf(bucket: Record<string, unknown>, observedAtSec: number): RawLimit | null {
@@ -211,13 +232,11 @@ export function parseAgyLimitsFile(text: string, nowMs: number): Reading {
     const groups: RawGroup[] = [];
     let maxWrittenAt = 0;
     let sawFuture = false;
-    let sawAny = false;
     for (const [family, rawEntry] of Object.entries(families)) {
       const entry = asRecord(rawEntry);
       if (!entry) continue;
       const parsed = storedGroup(familyName(family), entry);
       if (!parsed) continue;
-      sawAny = true;
       if (parsed.writtenAt * 1000 > nowMs + FUTURE_SKEW_MS) {
         sawFuture = true;
         continue;
@@ -229,7 +248,6 @@ export function parseAgyLimitsFile(text: string, nowMs: number): Reading {
       if (sawFuture) return unavailable("agy-limits.json has a measurement time in the future", source);
       return unavailable("agy-limits.json has no limits", source);
     }
-    void sawAny;
     return {
       status: "ok",
       source,
@@ -289,6 +307,7 @@ export async function readAntigravity(options: SourceOptions): Promise<Reading> 
       const result = await runCommand(spec.file, spec.args, {
         env: childEnv(env, executable, platform),
         timeoutMs: options.timeoutMs,
+        windowsVerbatimArguments: spec.windowsVerbatimArguments,
       });
       const observedAt = options.now();
       if (result.code !== 0) {

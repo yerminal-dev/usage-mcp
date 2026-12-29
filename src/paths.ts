@@ -178,8 +178,14 @@ export function childEnv(env: NodeJS.ProcessEnv, executable: string, platform: N
 
 function quoteWindowsArg(value: string): string {
   if (value === "") return '""';
-  if (!/[\s"&|<>^()]/.test(value)) return value;
+  if (!/[\s"&|<>^()%]/.test(value)) return value;
   return `"${value.replace(/(\\*)"/g, "$1$1\\\"").replace(/(\\+)$/, "$1$1")}"`;
+}
+
+export interface CommandSpec {
+  file: string;
+  args: string[];
+  windowsVerbatimArguments: boolean;
 }
 
 /** On Windows, `.cmd`/`.bat` shims run through cmd.exe with the same stdio. */
@@ -188,11 +194,17 @@ export function commandSpec(
   args: string[],
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
-): { file: string; args: string[] } {
+): CommandSpec {
   if (platform === "win32" && /\.(cmd|bat)$/i.test(executable)) {
     const comspec = nonEmpty(env.ComSpec) ?? nonEmpty(env.COMSPEC) ?? "cmd.exe";
     const line = [quoteWindowsArg(executable), ...args.map(quoteWindowsArg)].join(" ");
-    return { file: comspec, args: ["/d", "/s", "/c", line] };
+    // /s strips one outer pair of quotes; the whole command line needs that pair and
+    // Node must pass it verbatim instead of escaping the inner quotes again.
+    return {
+      file: comspec,
+      args: ["/d", "/s", "/c", `"${line}"`],
+      windowsVerbatimArguments: true,
+    };
   }
-  return { file: executable, args };
+  return { file: executable, args, windowsVerbatimArguments: false };
 }

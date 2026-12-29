@@ -214,6 +214,7 @@ function queryCodexRpc(executable: string, options: SourceOptions): Promise<RpcO
         stdio: ["pipe", "pipe", "pipe"],
         detached: process.platform !== "win32",
         windowsHide: true,
+        windowsVerbatimArguments: spec.windowsVerbatimArguments,
       });
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
@@ -376,11 +377,7 @@ export function parseCodexRolloutLine(line: string): RolloutEvent | null {
   const limitId = typeof rateRaw.limit_id === "string" ? rateRaw.limit_id : undefined;
   const isDefault = limitId === undefined || limitId.toLowerCase() === "codex";
   const observedAtSec = Math.floor(atMs / 1000);
-  const primary = parseCodexWindow(rateRaw.primary, FIVE_HOUR_MINUTES, observedAtSec);
-  const secondary = parseCodexWindow(rateRaw.secondary, WEEK_MINUTES, observedAtSec);
   const snapshot = snapshotLimits(rateRaw, observedAtSec);
-  void primary;
-  void secondary;
   if (!snapshot) return null;
   return { atMs, isDefault, limits: snapshot.limits };
 }

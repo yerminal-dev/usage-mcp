@@ -30,6 +30,7 @@ export interface RunOptions {
   timeoutMs?: number;
   maxOutputBytes?: number;
   maxStderrBytes?: number;
+  windowsVerbatimArguments?: boolean;
 }
 
 export function killProcessTree(child: ChildProcess): void {
@@ -77,6 +78,7 @@ export function runCommand(executable: string, args: string[], options: RunOptio
         stdio,
         detached: process.platform !== "win32",
         windowsHide: true,
+        windowsVerbatimArguments: options.windowsVerbatimArguments ?? false,
       });
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
