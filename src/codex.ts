@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { readTailBounded } from "./fileutil.js";
 import { childEnv, codexHome, commandSpec, resolveExecutable } from "./paths.js";
-import { killProcessTree, ProcError } from "./process.js";
+import { killProcessTree, ProcError, trackChild } from "./process.js";
 import type { RawGroup, RawLimit, Reading, WindowKind } from "./types.js";
 import { unavailable } from "./types.js";
 import type { SourceOptions } from "./claude.js";
@@ -221,6 +221,7 @@ function queryCodexRpc(executable: string, options: SourceOptions): Promise<RpcO
       reject(new ProcError(code === "ENOENT" ? "not_found" : "spawn", "could not start Codex CLI"));
       return;
     }
+    trackChild(child);
 
     let settled = false;
     let stage = 1;

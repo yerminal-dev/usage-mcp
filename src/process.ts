@@ -61,6 +61,25 @@ export function killProcessTree(child: ChildProcess): void {
   }
 }
 
+const activeChildren = new Set<ChildProcess>();
+
+/** Remembers a child so a stdin-close shutdown can kill its whole tree. */
+export function trackChild(child: ChildProcess): void {
+  activeChildren.add(child);
+  const remove = () => {
+    activeChildren.delete(child);
+  };
+  child.once("close", remove);
+  child.once("error", remove);
+}
+
+/** Kills every child tree still running (called when the server shuts down). */
+export function killAllActiveChildren(): void {
+  const children = [...activeChildren];
+  activeChildren.clear();
+  for (const child of children) killProcessTree(child);
+}
+
 /** Runs one command with stdin closed and a bounded process tree. */
 export function runCommand(executable: string, args: string[], options: RunOptions = {}): Promise<CommandResult> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -85,6 +104,7 @@ export function runCommand(executable: string, args: string[], options: RunOptio
       reject(new ProcError(code === "ENOENT" ? "not_found" : "spawn", "could not start the command"));
       return;
     }
+    trackChild(child);
 
     let settled = false;
     let outLength = 0;
