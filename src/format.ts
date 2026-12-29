@@ -17,12 +17,17 @@ export function formatDuration(seconds: number): string {
 
 export function formatText(output: UsageOutput): string {
   const limitLines: { remaining: number; text: string }[] = [];
+  const expiredLines: string[] = [];
   const statusLines: string[] = [];
 
   for (const tool of TOOL_IDS) {
     const entry = output.tools[tool];
     if (!entry) continue;
     const label = TOOL_LABELS[tool];
+    const ageSuffix =
+      entry.age_seconds !== null && entry.age_seconds > 10 * 60
+        ? `, measured ${formatDuration(entry.age_seconds)} ago`
+        : "";
     if (entry.status === "ok") {
       for (const group of entry.groups) {
         for (const limit of group.limits) {
@@ -32,15 +37,18 @@ export function formatText(output: UsageOutput): string {
               : "reset time unknown";
           limitLines.push({
             remaining: limit.remaining_percent,
-            text: `${label} / ${group.name}: ${limit.window} ${limit.remaining_percent.toFixed(1)}% left, ${reset}`,
+            text: `${label} / ${group.name}: ${limit.window} ${limit.remaining_percent.toFixed(1)}% left, ${reset}${ageSuffix}`,
           });
+        }
+        for (const window of group.expired_windows ?? []) {
+          expiredLines.push(`${label} / ${group.name}: ${window} reset since the last measurement${ageSuffix}`);
         }
       }
     } else {
-      statusLines.push(`${label}: ${entry.status} - ${entry.reason ?? entry.status}`);
+      statusLines.push(`${label}: ${entry.status} - ${entry.reason ?? entry.status}${ageSuffix}`);
     }
   }
 
   limitLines.sort((a, b) => a.remaining - b.remaining);
-  return [...limitLines.map((line) => line.text), ...statusLines].join("\n");
+  return [...limitLines.map((line) => line.text), ...expiredLines, ...statusLines].join("\n");
 }

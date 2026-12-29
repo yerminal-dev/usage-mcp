@@ -19,6 +19,7 @@ const groupSchema = z.object({
   name: z.string(),
   models: z.array(z.string()).optional(),
   limits: z.array(limitSchema),
+  expired_windows: z.array(z.enum(["5h", "weekly"])).optional(),
 });
 
 const toolUsageSchema = z.object({
@@ -26,6 +27,7 @@ const toolUsageSchema = z.object({
   reason: z.string().optional(),
   source: z.string(),
   measured_at: z.string().nullable(),
+  age_seconds: z.number().nullable(),
   groups: z.array(groupSchema),
 });
 
@@ -39,7 +41,9 @@ const USAGE_DESCRIPTION = [
   "Call this before opening sub-agents or starting long work, so each sub-agent or task goes to a tool that still has limit left instead of hitting a limit midway.",
   "Read-only and local: it reads Yerminal's status-line limit files, runs the installed `agy usage --json` and `codex app-server` read-only limit reads, and reads Codex's newest rollout log. It never reads credential files, never sends prompts, and makes no network calls of its own.",
   'If `tools` is omitted all tools are read at the same time. Results are cached in memory for 60 seconds; pass `max_age_seconds: 0` to read now.',
-  'A tool with status "stale" had a reading whose reset time passed; do not trust its old percentage. "unavailable" means this tool has no limit reading (OpenCode never exposes one).',
+  'Each tool includes age_seconds since its reading; text lines add "measured ... ago" when a reading is older than 10 minutes.',
+  'A window whose reset time has passed is listed under expired_windows and in the text as reset since the last measurement; a tool with no live window left has status "stale" and its old percentage is not shown.',
+  '"unavailable" means this tool has no limit reading (OpenCode never exposes one).',
   "Yerminal is a separate desktop workspace app, not Windows Terminal. This tool only reads the local tools' limits and does not read or change Windows Terminal.",
 ].join(" ");
 

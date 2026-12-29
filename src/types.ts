@@ -46,6 +46,7 @@ export interface GroupOutput {
   name: string;
   models?: string[];
   limits: LimitOutput[];
+  expired_windows?: WindowKind[];
 }
 
 export interface ToolOutput {
@@ -53,6 +54,7 @@ export interface ToolOutput {
   reason?: string;
   source: string;
   measured_at: string | null;
+  age_seconds: number | null;
   groups: GroupOutput[];
 }
 
@@ -80,12 +82,16 @@ export function unavailable(reason: string, source = "none"): Reading {
 
 /** Applies reset-time expiry and rounds the numbers for the public report. */
 export function materialize(reading: Reading, nowMs: number): ToolOutput {
+  const measuredAt = reading.measuredAt === null ? null : new Date(reading.measuredAt).toISOString();
+  const ageSeconds =
+    reading.measuredAt === null ? null : Math.max(0, Math.round((nowMs - reading.measuredAt) / 1000));
   if (reading.status === "unavailable") {
     return {
       status: "unavailable",
       reason: reading.reason ?? "unavailable",
       source: reading.source,
-      measured_at: reading.measuredAt === null ? null : new Date(reading.measuredAt).toISOString(),
+      measured_at: measuredAt,
+      age_seconds: ageSeconds,
       groups: [],
     };
   }
@@ -94,15 +100,19 @@ export function materialize(reading: Reading, nowMs: number): ToolOutput {
   const groups: GroupOutput[] = [];
   for (const group of reading.groups) {
     const limits: LimitOutput[] = [];
+    const expired: WindowKind[] = [];
     for (const limit of group.limits) {
-      if (group.limits.length > 0) hadLimits = true;
+      hadLimits = true;
       const resetMs =
         limit.resetsAt !== undefined
           ? limit.resetsAt * 1000
           : reading.measuredAt !== null
             ? reading.measuredAt + windowDurationMs(limit.window)
             : null;
-      if (resetMs !== null && resetMs <= nowMs) continue;
+      if (resetMs !== null && resetMs <= nowMs) {
+        if (!expired.includes(limit.window)) expired.push(limit.window);
+        continue;
+      }
       const out: LimitOutput = {
         window: limit.window,
         remaining_percent: roundOne(Math.min(100, Math.max(0, limit.remainingPercent))),
@@ -116,6 +126,7 @@ export function materialize(reading: Reading, nowMs: number): ToolOutput {
     if (limits.length > 0) {
       const out: GroupOutput = { name: group.name, limits };
       if (group.models && group.models.length > 0) out.models = [...group.models];
+      if (expired.length > 0) out.expired_windows = expired;
       groups.push(out);
     }
   }
@@ -126,7 +137,8 @@ export function materialize(reading: Reading, nowMs: number): ToolOutput {
         status: "stale",
         reason: STALE_REASON,
         source: reading.source,
-        measured_at: reading.measuredAt === null ? null : new Date(reading.measuredAt).toISOString(),
+        measured_at: measuredAt,
+        age_seconds: ageSeconds,
         groups: [],
       };
     }
@@ -134,7 +146,8 @@ export function materialize(reading: Reading, nowMs: number): ToolOutput {
       status: "unavailable",
       reason: "no limits were reported",
       source: reading.source,
-      measured_at: reading.measuredAt === null ? null : new Date(reading.measuredAt).toISOString(),
+      measured_at: measuredAt,
+      age_seconds: ageSeconds,
       groups: [],
     };
   }
@@ -142,7 +155,8 @@ export function materialize(reading: Reading, nowMs: number): ToolOutput {
   return {
     status: "ok",
     source: reading.source,
-    measured_at: reading.measuredAt === null ? null : new Date(reading.measuredAt).toISOString(),
+    measured_at: measuredAt,
+    age_seconds: ageSeconds,
     groups,
   };
 }
