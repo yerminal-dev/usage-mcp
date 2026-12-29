@@ -1,0 +1,50 @@
+{
+  "name": "@yerminal/usage-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that lets an AI read how much rate limit is left in local AI coding tools.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yerminal-dev/usage-mcp.git"
+  },
+  "homepage": "https://github.com/yerminal-dev/usage-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/yerminal-dev/usage-mcp/issues"
+  },
+  "type": "module",
+  "bin": {
+    "yerminal-usage-mcp": "dist/index.js"
+  },
+  "main": "dist/index.js",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "yerminal",
+    "usage",
+    "rate-limit",
+    "claude",
+    "codex",
+    "antigravity"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.5.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "typescript": "^7.0.2"
+  }
+}
