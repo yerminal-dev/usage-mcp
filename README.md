@@ -98,6 +98,10 @@ and stale tools get one short status line each. A missing reset time is shown as
   the installed `agy` and `codex` CLIs ask their own service for the numbers using their own
   sign-in; the server only runs their read-only quota mode (never a prompt or model turn), and the
   status log files are only read.
+- Group and model names from outside sources are shown only when they match a strict short-name
+  form (1-60 characters of letters, digits, spaces and `. - _ ( ) + &`, no word over 24 characters
+  and no 20+ character word mixing letters and digits); failing group names become `Group 1`,
+  `Group 2` and failing model names are left out.
 - No files, settings or MCP client configuration are written or changed.
 - Account ids, e-mail addresses, conversation ids, user paths and raw command output are never
   returned or logged. Only group names, model names when reported, windows, percentages and reset
