@@ -143,3 +143,79 @@ test("stdio server returns unavailable lines when no tools found", async (t) => 
     child.kill();
   }
 });
+
+test("stdin close kills running child trees and ends the server within 1 s", async (t) => {
+  const root = makeTemp(t);
+  const home = path.join(root, "home");
+  const bin = path.join(root, "bin");
+  const pidFile = path.join(root, "pids.txt");
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(bin, { recursive: true });
+  writeScript(
+    bin,
+    "agy",
+    `#!/usr/bin/env node
+const { spawn } = require("child_process");
+const fs = require("fs");
+const child = spawn("sleep", ["30"], { stdio: "inherit" });
+fs.writeFileSync(process.env.PID_FILE, process.pid + " " + child.pid + "\\n");
+setInterval(() => {}, 1000);
+`,
+  );
+  const env = testEnv(home, bin, { PID_FILE: pidFile });
+  const { child, request, send } = startServer(env);
+  let pids = [];
+  try {
+    await request(1, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "test-client", version: "1.0.0" },
+    });
+    send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "get_usage", arguments: { tools: ["antigravity"], max_age_seconds: 0 } },
+    });
+    const deadline = Date.now() + 3000;
+    while (!fs.existsSync(pidFile) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal(fs.existsSync(pidFile), true, "fake agy should have started");
+    pids = fs.readFileSync(pidFile, "utf8").trim().split(/\s+/).map(Number);
+    const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+    const started = Date.now();
+    child.stdin.end();
+    const result = await Promise.race([
+      exited,
+      new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), 1500)),
+    ]);
+    const elapsed = Date.now() - started;
+    assert.equal(result.timeout, undefined, "server should exit after stdin closes");
+    assert.ok(elapsed < 1000, `server exit took ${elapsed} ms`);
+    const deadDeadline = Date.now() + 1000;
+    for (const pid of pids) {
+      let alive = true;
+      while (Date.now() < deadDeadline) {
+        try {
+          process.kill(pid, 0);
+        } catch (err) {
+          if (err.code === "ESRCH") alive = false;
+        }
+        if (!alive) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(alive, false, `pid ${pid} should be killed`);
+    }
+  } finally {
+    child.kill();
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+  }
+});

@@ -430,6 +430,133 @@ test("age_seconds is reported per tool and old readings say how long ago", () =>
   assert.equal(noneOut.age_seconds, null);
 });
 
+test("external group and model names must match the strict name form", () => {
+  const realPayload = {
+    command: {
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            description: "Models within this group: Gemini Neon, Orchestrator (Carbon)",
+            buckets: [{ window: "5h", remaining_fraction: 0.5, reset_time: "2026-05-01T12:00:00Z" }],
+          },
+          {
+            name: "Claude and GPT models",
+            models: ["Claude Opus 5.5"],
+            buckets: [{ window: "weekly", remaining_fraction: 0.5, reset_time: "2026-05-08T12:00:00Z" }],
+          },
+        ],
+      },
+    },
+  };
+  const realOut = materialize(parseAgyUsage(JSON.stringify(realPayload), NOW), NOW);
+  assert.deepEqual(realOut.groups.map((g) => g.name), ["Gemini Models", "Claude and GPT models"]);
+  assert.deepEqual(realOut.groups[0].models, ["Gemini Neon", "Orchestrator (Carbon)"]);
+  assert.deepEqual(realOut.groups[1].models, ["Claude Opus 5.5"]);
+
+  const hostilePayload = {
+    command: {
+      data: {
+        groups: [
+          {
+            name: "Team of group@canary in /canary/group/path",
+            description:
+              "Models within this group: bad@email, slash/path, back\\slash, colon:name, " +
+              "aaaaaaaaaaaaaaaaaaaaaaaaa, abc12345678901234567, Good Model (X), Orchestrator (Carbon)",
+            buckets: [{ window: "5h", remaining_fraction: 0.5, reset_time: "2026-05-01T12:00:00Z" }],
+          },
+          {
+            name: "Second Group",
+            models: ["bad@email", "abc12345678901234567"],
+            buckets: [{ window: "5h", remaining_fraction: 0.5, reset_time: "2026-05-01T12:00:00Z" }],
+          },
+          {
+            name: "bad/name/here",
+            buckets: [{ window: "5h", remaining_fraction: 0.5, reset_time: "2026-05-01T12:00:00Z" }],
+          },
+        ],
+      },
+    },
+  };
+  const hostileOut = materialize(parseAgyUsage(JSON.stringify(hostilePayload), NOW), NOW);
+  assert.deepEqual(hostileOut.groups.map((g) => g.name), ["Group 1", "Second Group", "Group 3"]);
+  assert.deepEqual(hostileOut.groups[0].models, ["Good Model (X)", "Orchestrator (Carbon)"]);
+  assert.equal(hostileOut.groups[1].models, undefined);
+  const blob = JSON.stringify(hostileOut);
+  assert.equal(blob.includes("canary"), false);
+  assert.equal(blob.includes("bad@email"), false);
+  assert.equal(blob.includes("/canary/"), false);
+});
+
+test("agy-limits.json family names also pass through the strict name form", () => {
+  const nowSec = Math.floor(NOW / 1000);
+  const payload = {
+    families: {
+      "group@canary/name": {
+        five_hour: { used_percentage: 10, resets_at: nowSec + 600 },
+        written_at: nowSec - 5,
+      },
+      claude: {
+        five_hour: { used_percentage: 10, resets_at: nowSec + 600 },
+        written_at: nowSec - 4,
+      },
+    },
+  };
+  const out = materialize(parseAgyLimitsFile(JSON.stringify(payload), NOW), NOW);
+  assert.deepEqual(out.groups.map((g) => g.name), ["Group 1", "Claude"]);
+});
+
+test("a group with only expired windows stays while another group is live", () => {
+  const payload = {
+    command: {
+      data: {
+        groups: [
+          {
+            name: "Expired Group",
+            buckets: [
+              { window: "5h", remaining_fraction: 0.5, reset_time: new Date(NOW - 1000).toISOString() },
+              { window: "weekly", remaining_fraction: 0.5, reset_time: new Date(NOW - 2000).toISOString() },
+            ],
+          },
+          {
+            name: "Live Group",
+            buckets: [
+              { window: "5h", remaining_fraction: 0.5, reset_time: new Date(NOW + 600 * 1000).toISOString() },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const out = materialize(parseAgyUsage(JSON.stringify(payload), NOW), NOW);
+  assert.equal(out.status, "ok");
+  assert.equal(out.groups.length, 2);
+  assert.deepEqual(out.groups[0].limits, []);
+  assert.deepEqual(out.groups[0].expired_windows, ["5h", "weekly"]);
+  assert.equal(out.groups[1].name, "Live Group");
+  assert.equal(out.groups[1].limits.length, 1);
+  const text = formatText({ generated_at: "", tools: { antigravity: out } });
+  assert.equal(
+    text,
+    "Antigravity / Live Group: 5h 50.0% left, resets in 10m\n" +
+      "Antigravity / Expired Group: 5h reset since the last measurement\n" +
+      "Antigravity / Expired Group: weekly reset since the last measurement",
+  );
+
+  const allExpired = {
+    name: "Only Group",
+    limits: [
+      { window: "5h", remainingPercent: 50, resetsAt: Math.floor(NOW / 1000) - 10 },
+    ],
+  };
+  const stale = materialize(
+    { status: "ok", source: "test", measuredAt: NOW, groups: [allExpired] },
+    NOW,
+  );
+  assert.equal(stale.status, "stale");
+  assert.deepEqual(stale.groups, []);
+});
+
 test("paths: usage dir on Linux, macOS, Windows and override", () => {
   assert.equal(
     usageDir({ platform: "linux", env: { XDG_DATA_HOME: "/xdg" }, home: "/srv/user" }),
