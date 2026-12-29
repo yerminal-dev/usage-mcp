@@ -79,6 +79,8 @@ test("stdio server: initialize, tools/list and tools/call with structured and te
     assert.equal(tool.annotations.readOnlyHint, true);
     assert.match(tool.description, /before opening sub-agents or starting long work/i);
     assert.match(tool.description, /not Windows Terminal/);
+    assert.match(tool.description, /age_seconds/);
+    assert.match(tool.description, /10 minutes/);
     assert.deepEqual(tool.inputSchema.properties.tools.items.enum, [
       "claude",
       "codex",
@@ -99,6 +101,7 @@ test("stdio server: initialize, tools/list and tools/call with structured and te
     assert.equal(tools.antigravity.groups[0].name, "Gemini Models");
     assert.equal(tools.antigravity.groups[0].limits[0].remaining_percent, 80);
     assert.equal(tools.claude.status, "ok");
+    assert.equal(typeof tools.claude.age_seconds, "number");
     assert.equal(tools.claude.groups[0].limits[0].remaining_percent, 8);
     assert.equal(tools.opencode.status, "unavailable");
     assert.equal(Object.keys(tools).includes("codex"), false);

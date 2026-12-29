@@ -273,6 +273,12 @@ test("claude limits file: normal, expired window, mixed windows, future, half wr
   assert.equal(mixedOut.groups[0].limits.length, 1);
   assert.equal(mixedOut.groups[0].limits[0].window, "weekly");
   assert.equal(mixedOut.groups[0].limits[0].remaining_percent, 80);
+  assert.deepEqual(mixedOut.groups[0].expired_windows, ["5h"]);
+  const mixedText = formatText({ generated_at: "", tools: { claude: mixedOut } });
+  assert.equal(
+    mixedText,
+    "Claude Code / Claude: weekly 80.0% left, resets in 1h\nClaude Code / Claude: 5h reset since the last measurement",
+  );
 
   const future = { ...normal, written_at: nowSec + 3600 };
   const futureOut = materialize(parseClaudeLimits(JSON.stringify(future), NOW), NOW);
@@ -363,6 +369,67 @@ test("codex rollout line parser prefers default limits and ignores junk", () => 
   assert.equal(parseCodexRolloutLine(JSON.stringify({ payload: { type: "message" } })), null);
 });
 
+test("antigravity models are read from the group description sentence", () => {
+  const payload = {
+    command: {
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            description: "Models within this group: A, B, C (D)",
+            buckets: [{ window: "5h", remaining_fraction: 0.5, reset_time: "2026-05-01T12:00:00Z" }],
+          },
+          {
+            name: "Other Models",
+            description: "Some other sentence: X, Y",
+            buckets: [{ window: "5h", remaining_fraction: 0.5, reset_time: "2026-05-01T12:00:00Z" }],
+          },
+          {
+            name: "Explicit Models",
+            models: ["Array Model"],
+            description: "Models within this group: Ignored, Also Ignored",
+            buckets: [{ window: "5h", remaining_fraction: 0.5, reset_time: "2026-05-01T12:00:00Z" }],
+          },
+        ],
+      },
+    },
+  };
+  const output = materialize(parseAgyUsage(JSON.stringify(payload), NOW), NOW);
+  assert.deepEqual(output.groups[0].models, ["A", "B", "C (D)"]);
+  assert.equal(output.groups[1].models, undefined);
+  assert.deepEqual(output.groups[2].models, ["Array Model"]);
+});
+
+test("age_seconds is reported per tool and old readings say how long ago", () => {
+  const oldMeasured = NOW - (3 * 3600 + 5 * 60) * 1000;
+  const reading = {
+    status: "ok",
+    source: "claude-limits.json",
+    measuredAt: oldMeasured,
+    groups: [
+      {
+        name: "Claude",
+        limits: [{ window: "5h", remainingPercent: 50, resetsAt: Math.floor(NOW / 1000) + 600 }],
+      },
+    ],
+  };
+  const oldOut = materialize(reading, NOW);
+  assert.equal(oldOut.age_seconds, 11100);
+  const oldText = formatText({ generated_at: "", tools: { claude: oldOut } });
+  assert.equal(
+    oldText,
+    "Claude Code / Claude: 5h 50.0% left, resets in 10m, measured 3h 5m ago",
+  );
+
+  const freshOut = materialize({ ...reading, measuredAt: NOW - 5 * 60 * 1000 }, NOW);
+  assert.equal(freshOut.age_seconds, 300);
+  const freshText = formatText({ generated_at: "", tools: { claude: freshOut } });
+  assert.equal(freshText, "Claude Code / Claude: 5h 50.0% left, resets in 10m");
+
+  const noneOut = materialize({ status: "unavailable", reason: "x", source: "none", measuredAt: null, groups: [] }, NOW);
+  assert.equal(noneOut.age_seconds, null);
+});
+
 test("paths: usage dir on Linux, macOS, Windows and override", () => {
   assert.equal(
     usageDir({ platform: "linux", env: { XDG_DATA_HOME: "/xdg" }, home: "/srv/user" }),
@@ -424,12 +491,20 @@ test("windows command lookup tries launchable PATHEXT order and .cmd shims", () 
   );
   assert.equal(spec.file, "C:\\Windows\\System32\\cmd.exe");
   assert.deepEqual(spec.args.slice(0, 3), ["/d", "/s", "/c"]);
-  assert.match(spec.args[3], /"C:\\Program Files\\agy\.cmd" usage --json/);
+  assert.equal(spec.windowsVerbatimArguments, true);
+  assert.equal(spec.args[3], '""C:\\Program Files\\agy.cmd" usage --json"');
   const plain = commandSpec("C:\\bin\\codex.cmd", ["app-server"], "win32", { ComSpec: "cmd.exe" });
   assert.equal(plain.file, "cmd.exe");
-  assert.equal(plain.args[3], "C:\\bin\\codex.cmd app-server");
+  assert.equal(plain.windowsVerbatimArguments, true);
+  assert.equal(plain.args[3], '"C:\\bin\\codex.cmd app-server"');
+  const tricky = commandSpec("C:\\R&D (100%)\\codex.cmd", ["app-server"], "win32", { ComSpec: "cmd.exe" });
+  assert.equal(tricky.windowsVerbatimArguments, true);
+  assert.equal(tricky.args[3], '""C:\\R&D (100%)\\codex.cmd" app-server"');
+  const percentOnly = commandSpec("C:\\Tools\\100%\\codex.cmd", ["app-server"], "win32", { ComSpec: "cmd.exe" });
+  assert.equal(percentOnly.args[3], '""C:\\Tools\\100%\\codex.cmd" app-server"');
   const direct = commandSpec("/usr/bin/agy", ["usage"], "linux", {});
-  assert.deepEqual(direct, { file: "/usr/bin/agy", args: ["usage"] });
+  assert.equal(direct.windowsVerbatimArguments, false);
+  assert.deepEqual(direct, { file: "/usr/bin/agy", args: ["usage"], windowsVerbatimArguments: false });
 
   assert.equal(
     codexHome({ platform: "win32", env: { CODEX_HOME: "D:\\Codex" }, home: "C:\\Users\\user" }),
