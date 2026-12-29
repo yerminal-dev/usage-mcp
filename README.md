@@ -51,6 +51,9 @@ codex mcp add yerminal-usage -- npx -y @yerminal/usage-mcp
 
 Any other MCP client: run `npx -y @yerminal/usage-mcp` as a stdio server.
 
+The package is not on npm yet. Until it is, clone this repository, run `npm ci && npm run build` in it
+and use `node /path/to/usage-mcp/dist/index.js` in place of `npx -y @yerminal/usage-mcp`.
+
 ## Tool
 
 ### `get_usage`
